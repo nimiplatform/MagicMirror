@@ -75,9 +75,15 @@ config/*
 # Ignore positions file (#3518)
 js/positions.js
 
-# Ignore lock files other than package-lock.json
-pnpm-lock.yaml
+# Ignore lock files other than package-lock.json and pnpm-lock.yaml
 yarn.lock
+
+# Nimi / Vite build outputs and caches
+**/.vite/
+dist/
+dist-web/
+*.nimiapp
+.nimi/local/
 
 # Vitest temporary test files
 tests/**/.tmp/

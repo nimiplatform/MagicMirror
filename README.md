@@ -13,6 +13,8 @@
 
 **MagicMirror²** is an open source modular smart mirror platform. With a growing list of installable modules, the **MagicMirror²** allows you to convert your hallway or bathroom mirror into your personal assistant. **MagicMirror²** is built by the creator of [the original MagicMirror](https://michaelteeuw.nl/tagged/magicmirror) with the incredible help of a [growing community of contributors](https://github.com/MagicMirrorOrg/MagicMirror/graphs/contributors).
 
+> **Nimi App Adaptation**: Adapted from upstream [MagicMirrorOrg/MagicMirror](https://github.com/MagicMirrorOrg/MagicMirror) (MIT, baseline commit `f138f5b690ceab6450f55c852ac81d268363f563`, v2.38.0) for Nimi Desktop (`managed-web`) and Hosted Web (`web`) carriers with the non-intrusive `MMM-Nimi-Companion` AI module.
+
 MagicMirror² focuses on a modular plugin system and uses [Electron](https://www.electronjs.org/) as an application wrapper. So no more web server or browser installs necessary!
 
 ![Animated demonstration of MagicMirror²](https://magicmirror.builders/img/demo.gif)

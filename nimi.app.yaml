@@ -1,0 +1,59 @@
+schema_version: 2
+app_id: io.github.nimiplatform.magicmirror
+profile: standalone
+manifest_role: submitted-input
+carriers:
+  - managed-web
+  - web
+locales:
+  en:
+    display_name: MagicMirror²
+    summary: Modular black-glass smart mirror and ambient life display with clock, calendar, weather, compliments, and an on-demand AI Mirror Companion.
+  zh:
+    display_name: MagicMirror² 魔镜
+    summary: 模块化极简黑镜信息面板，内置时钟、日程、天气预报、问候语，以及按需生成的 AI 镜面伴侣简报与语音播报。
+surface_tone: dark
+access_mode: guest-preview
+public_slug: magicmirror
+routing_mode: spa
+app_access:
+  - runtime.consume
+ai_slots:
+  - slot_id: companion
+    capability_contract: text.generate
+    label: Mirror Companion Briefing
+    description: Generates calm morning and evening ambient briefings, personalized mirror notes, and module layout tips from live mirror context.
+    required: true
+  - slot_id: voice
+    capability_contract: audio.synthesize
+    label: Spoken Mirror Briefing
+    description: Optional voice model that gently reads the generated mirror briefing aloud.
+    required: false
+remote_access:
+  mode: direct
+storage_policy:
+  kind: nimi-mediated-default
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build
+  test_command: pnpm run test:app
+  targets:
+    desktop-universal:
+      payload_path: dist/renderer
+      runtime_entry: payload/index.html
+      build_command: pnpm run build
+    web:
+      payload_path: dist-web
+      runtime_entry: payload/index.html
+      build_command: pnpm run build:web
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:4428
+  web:
+    command: pnpm run dev:web
+    local_port: 4428
+metadata:
+  icon: assets/icon.png
+  author: Michael Teeuw, MagicMirror² contributors, and Nimi adaptation contributors
+  homepage_url: https://github.com/nimiplatform/MagicMirror
+  support_url: https://github.com/nimiplatform/MagicMirror/issues

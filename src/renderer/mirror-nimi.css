@@ -1,0 +1,458 @@
+/* MagicMirror² for Nimi — Preserves iconic obsidian #000 black-glass mirror styling
+ * while restoring interactive pointer ergonomics for desktop & web displays. */
+
+html {
+  cursor: default;
+}
+
+body {
+  overflow: hidden;
+}
+
+/* MMM-Nimi-Companion on-glass ambient reflection */
+.mmm-nimi-companion {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 0 24px;
+  text-align: center;
+  transition: opacity 0.5s ease;
+}
+
+.mmm-nimi-companion--idle {
+  display: none;
+}
+
+.mmm-nimi-companion__text {
+  margin: 0 0 6px;
+  letter-spacing: 0.01em;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.mmm-nimi-companion__meta {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.65rem;
+  color: rgba(255, 255, 255, 0.36);
+}
+
+/* Discreet bottom-right corner trigger — serene when idle, crisp on hover/focus */
+.mm-nimi-trigger {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(12, 12, 14, 0.65);
+  backdrop-filter: blur(12px);
+  color: rgba(255, 255, 255, 0.72);
+  font-family: var(--font-secondary), sans-serif;
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 0.25s ease, border-color 0.25s ease, background 0.25s ease, color 0.25s ease;
+}
+
+.mm-nimi-trigger:hover,
+.mm-nimi-trigger:focus-visible,
+.mm-nimi-trigger[aria-expanded="true"] {
+  opacity: 1;
+  color: #fff;
+  background: rgba(22, 22, 26, 0.9);
+  border-color: rgba(255, 255, 255, 0.32);
+  outline: none;
+}
+
+.mm-nimi-trigger__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #ffffff, #94a3b8);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.45);
+}
+
+.mm-nimi-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(2px);
+}
+
+/* Sleek obsidian frosted slide-over drawer */
+.mm-nimi-drawer {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  bottom: 68px;
+  width: min(410px, calc(100vw - 40px));
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 10, 12, 0.92);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
+  color: #e5e7eb;
+  font-family: var(--font-secondary), sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  user-select: text;
+  overflow: hidden;
+}
+
+.mm-nimi-drawer[hidden],
+.mm-nimi-backdrop[hidden] {
+  display: none;
+}
+
+.mm-nimi-drawer__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.mm-nimi-drawer__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  color: #fff;
+  letter-spacing: 0.01em;
+}
+
+.mm-nimi-drawer__subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.mm-nimi-icon-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: #d1d5db;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mm-nimi-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.mm-nimi-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 10px 20px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.mm-nimi-tab {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+
+.mm-nimi-tab.is-active {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.mm-nimi-panel {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mm-nimi-panel[hidden] {
+  display: none;
+}
+
+.mm-nimi-mode-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mm-nimi-pill-btn {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.03);
+  color: #b4bac4;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mm-nimi-pill-btn.is-selected {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #fff;
+}
+
+.mm-nimi-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mm-nimi-label {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.mm-nimi-input,
+.mm-nimi-select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #fff;
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.mm-nimi-select option {
+  background: #111318;
+  color: #fff;
+}
+
+.mm-nimi-input:focus,
+.mm-nimi-select:focus {
+  outline: none;
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.mm-nimi-slot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+}
+
+.mm-nimi-slot-row nimi-model-pill {
+  max-width: 100%;
+}
+
+.mm-nimi-slot-label {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.mm-nimi-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.mm-nimi-btn {
+  padding: 8px 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: opacity 0.18s ease, background 0.18s ease;
+}
+
+.mm-nimi-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.mm-nimi-btn[hidden] {
+  display: none;
+}
+
+.mm-nimi-btn--primary {
+  background: #fff;
+  color: #09090b;
+  flex: 1;
+}
+
+.mm-nimi-btn--primary:hover:not(:disabled) {
+  background: #e5e7eb;
+}
+
+.mm-nimi-btn--secondary {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.mm-nimi-btn--secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.mm-nimi-btn--ghost {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #d1d5db;
+}
+
+.mm-nimi-btn--ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.mm-nimi-error {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(127, 29, 29, 0.25);
+  color: #fecaca;
+  font-size: 12.5px;
+}
+
+.mm-nimi-output-card {
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mm-nimi-output {
+  min-height: 76px;
+  white-space: pre-wrap;
+  color: #f3f4f6;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.mm-nimi-output.is-empty {
+  color: #71717a;
+}
+
+.mm-nimi-output-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.mm-nimi-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #d1d5db;
+  cursor: pointer;
+}
+
+.mm-nimi-checkbox--row {
+  padding: 4px 0;
+}
+
+.mm-nimi-link-btn {
+  background: none;
+  border: none;
+  color: #9ca3af;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.mm-nimi-link-btn:hover:not(:disabled) {
+  color: #fff;
+}
+
+.mm-nimi-link-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.mm-nimi-voice-box {
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mm-nimi-hint {
+  font-size: 12px;
+  color: #8b929e;
+}
+
+.mm-nimi-setup-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.mm-nimi-group-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #9ca3af;
+}
+
+.mm-nimi-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.mm-nimi-event-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mm-nimi-event-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mm-nimi-event-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #d1d5db;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+}

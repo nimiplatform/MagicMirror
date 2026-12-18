@@ -1,5 +1,5 @@
 #!/bin/sh
 
-if command -v npx &> /dev/null; then
-  npx lint-staged
+if command -v pnpm >/dev/null 2>&1; then
+  pnpm exec lint-staged
 fi
