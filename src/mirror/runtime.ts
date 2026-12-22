@@ -4,7 +4,12 @@ import nunjucks, { type Environment as NunjucksEnvironment } from 'nunjucks';
 import * as SunCalc from 'suncalc';
 import { Cron } from 'croner';
 import { BrowserCalendarBridge } from './calendar-bridge';
-import { buildMagicMirrorConfig, type MagicMirrorConfig, type MirrorSettings } from './config';
+import {
+  buildMagicMirrorConfig,
+  resolveMmBasePrefix,
+  type MagicMirrorConfig,
+  type MirrorSettings,
+} from './config';
 import { BrowserWeatherBridge } from './weather-bridge';
 
 const MODULE_POSITIONS = [
@@ -439,8 +444,11 @@ export class MagicMirrorBrowserRuntime {
   }
 
   private async loadCoreTranslations(language: string): Promise<void> {
-    const langFile = language === 'zh-cn' ? 'mm/translations/zh-cn.json' : 'mm/translations/en.json';
-    const fallbackFile = 'mm/translations/en.json';
+    const mmPrefix = resolveMmBasePrefix();
+    const langFile = language === 'zh-cn'
+      ? `${mmPrefix}/translations/zh-cn.json`
+      : `${mmPrefix}/translations/en.json`;
+    const fallbackFile = `${mmPrefix}/translations/en.json`;
     try {
       const res = await fetch(new URL(langFile, document.baseURI));
       if (res.ok) {
@@ -546,6 +554,7 @@ export class MagicMirrorBrowserRuntime {
 
     const newHeader = module.getHeader();
     const newContent = await module.getDom();
+    if (!this.modules.includes(module)) return;
 
     contentEl.innerHTML = '';
     contentEl.appendChild(newContent);
@@ -588,6 +597,7 @@ export class MagicMirrorBrowserRuntime {
     sender: MirrorModuleInstance | null,
     sendTo?: MirrorModuleInstance,
   ): void {
+    if (sender && !this.modules.includes(sender)) return;
     for (const mod of this.modules) {
       if (mod !== sender && (!sendTo || mod === sendTo)) {
         try {

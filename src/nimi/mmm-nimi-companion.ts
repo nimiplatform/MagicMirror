@@ -1,6 +1,15 @@
+export type CompanionBriefingStatus =
+  | 'idle'
+  | 'streaming'
+  | 'completed'
+  | 'canceled'
+  | 'truncated'
+  | 'error';
+
 export interface CompanionDisplayState {
   text: string;
   mode: 'briefing' | 'note' | 'layout';
+  status: CompanionBriefingStatus;
   streaming: boolean;
   updatedAt: string | null;
   visibleOnMirror: boolean;
@@ -9,6 +18,7 @@ export interface CompanionDisplayState {
 const initialState: CompanionDisplayState = {
   text: '',
   mode: 'briefing',
+  status: 'idle',
   streaming: false,
   updatedAt: null,
   visibleOnMirror: true,
@@ -21,7 +31,29 @@ export function getCompanionDisplayState(): CompanionDisplayState {
 }
 
 export function setCompanionDisplayState(partial: Partial<CompanionDisplayState>): void {
-  sharedState = { ...sharedState, ...partial };
+  const nextText = partial.text !== undefined ? partial.text : sharedState.text;
+  const nextStreaming = partial.streaming !== undefined ? partial.streaming : sharedState.streaming;
+  const nextUpdatedAt = partial.updatedAt !== undefined ? partial.updatedAt : sharedState.updatedAt;
+  let nextStatus: CompanionBriefingStatus;
+  if (partial.status !== undefined) {
+    nextStatus = partial.status;
+  } else if (nextStreaming) {
+    nextStatus = 'streaming';
+  } else if (!nextText.trim()) {
+    nextStatus = 'idle';
+  } else if (partial.updatedAt) {
+    nextStatus = 'completed';
+  } else if (sharedState.status === 'streaming') {
+    nextStatus = nextUpdatedAt ? 'completed' : 'idle';
+  } else {
+    nextStatus = sharedState.status;
+  }
+
+  sharedState = {
+    ...sharedState,
+    ...partial,
+    status: nextStatus,
+  };
   const mm = (globalThis as Record<string, unknown>).MM as
     | { sendNotification?: (name: string, payload: unknown, sender: null) => void }
     | undefined;
@@ -31,7 +63,8 @@ export function setCompanionDisplayState(partial: Partial<CompanionDisplayState>
 /**
  * Registers `MMM-Nimi-Companion` into MagicMirror²'s authentic `Module` registry.
  * Stays completely silent and uncluttered on the black glass until the user
- * requests an ambient briefing or reflection note.
+ * requests an ambient briefing or reflection note. Incomplete (canceled, truncated,
+ * or errored) briefings never masquerade as completed notes on the mirror glass.
  */
 export function registerMmmNimiCompanionModule(): void {
   const ModuleCtor = (globalThis as Record<string, unknown>).Module as
@@ -64,7 +97,12 @@ export function registerMmmNimiCompanionModule(): void {
       const wrapper = document.createElement('div');
       wrapper.className = 'mmm-nimi-companion';
 
-      if (!state.visibleOnMirror || !state.text.trim()) {
+      const canDisplayOnMirror =
+        state.visibleOnMirror
+        && Boolean(state.text.trim())
+        && (state.status === 'completed' || state.status === 'streaming');
+
+      if (!canDisplayOnMirror) {
         wrapper.classList.add('mmm-nimi-companion--idle');
         return wrapper;
       }
@@ -74,12 +112,15 @@ export function registerMmmNimiCompanionModule(): void {
       body.textContent = state.text;
       wrapper.appendChild(body);
 
-      if (state.updatedAt || state.streaming) {
+      if (state.streaming) {
         const meta = document.createElement('div');
         meta.className = 'mmm-nimi-companion__meta xsmall dimmed';
-        meta.textContent = state.streaming
-          ? 'Streaming ambient note…'
-          : `Ambient note · ${state.updatedAt}`;
+        meta.textContent = 'Streaming ambient note…';
+        wrapper.appendChild(meta);
+      } else if (state.status === 'completed' && state.updatedAt) {
+        const meta = document.createElement('div');
+        meta.className = 'mmm-nimi-companion__meta xsmall dimmed';
+        meta.textContent = `Ambient note · ${state.updatedAt}`;
         wrapper.appendChild(meta);
       }
 

@@ -13,7 +13,11 @@ import {
   synthesizeMirrorBriefingVoice,
   type CompanionMode,
 } from './companion-service';
-import { getCompanionDisplayState, setCompanionDisplayState } from './mmm-nimi-companion';
+import {
+  getCompanionDisplayState,
+  setCompanionDisplayState,
+  type CompanionBriefingStatus,
+} from './mmm-nimi-companion';
 
 export interface CompanionDrawerDeps {
   mountRoot: HTMLElement;
@@ -29,6 +33,8 @@ export class CompanionDrawerController {
   private mode: CompanionMode = 'briefing';
   private promptText = '';
   private briefingText = '';
+  private briefingStatus: CompanionBriefingStatus = 'idle';
+  private statusNotice = '';
   private showOnMirror = true;
   private isGenerating = false;
   private isSynthesizingVoice = false;
@@ -38,6 +44,14 @@ export class CompanionDrawerController {
   private briefingAbort: AbortController | null = null;
   private voiceAbort: AbortController | null = null;
   private detachLifecycle: (() => void) | null = null;
+  private sessionEpoch = 0;
+  private revocationLatched = false;
+  private briefingOwnerViewKey: string | null = null;
+  private completedBriefingSnapshot: {
+    text: string;
+    updatedAt: string | null;
+    mode: CompanionMode;
+  } | null = null;
 
   // DOM references
   private toggleBtn!: HTMLButtonElement;
@@ -51,6 +65,7 @@ export class CompanionDrawerController {
   private promptInput!: HTMLInputElement;
   private generateBtn!: HTMLButtonElement;
   private cancelBtn!: HTMLButtonElement;
+  private statusEl!: HTMLDivElement;
   private outputEl!: HTMLDivElement;
   private showOnMirrorCheckbox!: HTMLInputElement;
   private clearNoteBtn!: HTMLButtonElement;
@@ -63,15 +78,42 @@ export class CompanionDrawerController {
     this.deps = deps;
     const existing = getCompanionDisplayState();
     this.briefingText = existing.text;
+    this.briefingStatus = existing.status;
     this.showOnMirror = existing.visibleOnMirror;
+    if (existing.status === 'completed' && existing.text.trim()) {
+      this.completedBriefingSnapshot = {
+        text: existing.text,
+        updatedAt: existing.updatedAt,
+        mode: existing.mode,
+      };
+    }
     this.buildDom();
     this.syncCompanionUi();
     this.detachLifecycle = attachPassiveNimiShellLifecycle({
       onTransientDisconnect: () => this.abortInFlightOnly(),
       onScopeAbort: () => this.abortInFlightOnly(),
+      onNonRetainedDisconnect: () => this.clearAccountSessionState(),
       onRevoked: () => {
-        this.abortInFlightOnly();
-        this.revokeAudioUrl();
+        this.revocationLatched = true;
+        this.clearAccountSessionState();
+      },
+      onSignedOut: () => {
+        this.revocationLatched = false;
+        this.clearAccountSessionState();
+      },
+      onAccountChanged: () => {
+        this.revocationLatched = false;
+        this.clearAccountSessionState();
+      },
+      onScopeConnected: (viewKey) => {
+        this.revocationLatched = false;
+        if (
+          this.briefingOwnerViewKey !== null
+          && viewKey !== null
+          && this.briefingOwnerViewKey !== viewKey
+        ) {
+          this.clearAccountSessionState();
+        }
       },
     });
   }
@@ -85,12 +127,32 @@ export class CompanionDrawerController {
       this.voiceAbort.abort();
       this.voiceAbort = null;
     }
-    if (this.isGenerating || this.isSynthesizingVoice) {
-      this.isGenerating = false;
-      this.isSynthesizingVoice = false;
-      setCompanionDisplayState({ streaming: false });
-      this.syncCompanionUi();
-    }
+  }
+
+  /**
+   * Clears private account-scoped AI outputs and synthesized audio on explicit
+   * sign-out, revocation, non-retained disconnect, or cross-account switch.
+   * Never wipes local mirror layout settings, modules, or local agenda events.
+   */
+  private clearAccountSessionState(): void {
+    this.sessionEpoch += 1;
+    this.abortInFlightOnly();
+    this.isGenerating = false;
+    this.isSynthesizingVoice = false;
+    this.briefingText = '';
+    this.briefingStatus = 'idle';
+    this.statusNotice = '';
+    this.errorMessage = '';
+    this.briefingOwnerViewKey = null;
+    this.completedBriefingSnapshot = null;
+    this.revokeAudioUrl();
+    setCompanionDisplayState({
+      text: '',
+      status: 'idle',
+      streaming: false,
+      updatedAt: null,
+    });
+    this.syncCompanionUi();
   }
 
   private revokeAudioUrl(): void {
@@ -283,6 +345,13 @@ export class CompanionDrawerController {
     const outputCard = document.createElement('div');
     outputCard.className = 'mm-nimi-output-card';
 
+    this.statusEl = document.createElement('div');
+    this.statusEl.className = 'mm-nimi-status';
+    this.statusEl.setAttribute('data-testid', 'nimi-briefing-status');
+    this.statusEl.setAttribute('role', 'status');
+    this.statusEl.hidden = true;
+    outputCard.appendChild(this.statusEl);
+
     this.outputEl = document.createElement('div');
     this.outputEl.className = 'mm-nimi-output';
     this.outputEl.setAttribute('data-testid', 'nimi-briefing-output');
@@ -311,9 +380,13 @@ export class CompanionDrawerController {
     this.clearNoteBtn.textContent = 'Clear';
     this.clearNoteBtn.addEventListener('click', () => {
       this.briefingText = '';
+      this.briefingStatus = 'idle';
+      this.statusNotice = '';
       this.errorMessage = '';
+      this.completedBriefingSnapshot = null;
+      this.briefingOwnerViewKey = null;
       this.revokeAudioUrl();
-      setCompanionDisplayState({ text: '', streaming: false, updatedAt: null });
+      setCompanionDisplayState({ text: '', status: 'idle', streaming: false, updatedAt: null });
       this.syncCompanionUi();
     });
 
@@ -374,10 +447,11 @@ export class CompanionDrawerController {
     const settings = this.deps.getSettings();
 
     const applyPartial = (updater: (draft: MirrorSettings) => void) => {
+      const latest = this.deps.getSettings();
       const next: MirrorSettings = {
-        ...settings,
-        modules: { ...settings.modules },
-        customEvents: settings.customEvents.map((e) => ({ ...e })),
+        ...latest,
+        modules: { ...latest.modules },
+        customEvents: latest.customEvents.map((e) => ({ ...e })),
       };
       updater(next);
       saveMirrorSettings(next);
@@ -651,6 +725,16 @@ export class CompanionDrawerController {
       this.errorEl.hidden = true;
     }
 
+    if (this.statusNotice) {
+      this.statusEl.textContent = this.statusNotice;
+      this.statusEl.hidden = false;
+    } else {
+      this.statusEl.textContent = '';
+      this.statusEl.hidden = true;
+    }
+
+    this.outputEl.setAttribute('data-briefing-status', this.briefingStatus);
+
     if (this.briefingText) {
       this.outputEl.textContent = this.briefingText;
       this.outputEl.classList.remove('is-empty');
@@ -662,7 +746,11 @@ export class CompanionDrawerController {
     }
 
     this.clearNoteBtn.disabled = !this.briefingText || this.isGenerating;
-    this.speakBtn.disabled = !this.briefingText.trim() || this.isGenerating || this.isSynthesizingVoice;
+    this.speakBtn.disabled =
+      this.briefingStatus !== 'completed'
+      || !this.briefingText.trim()
+      || this.isGenerating
+      || this.isSynthesizingVoice;
     this.stopAudioBtn.hidden = !this.isSynthesizingVoice && !this.audioUrl;
 
     if (this.isSynthesizingVoice) {
@@ -674,14 +762,48 @@ export class CompanionDrawerController {
     }
   }
 
+  private restoreMirrorGlassAfterIncomplete(
+    priorCompleted: { text: string; updatedAt: string | null; mode: CompanionMode } | null,
+    incompleteStatus: 'canceled' | 'truncated' | 'error',
+  ): void {
+    if (priorCompleted) {
+      setCompanionDisplayState({
+        text: priorCompleted.text,
+        mode: priorCompleted.mode,
+        status: 'completed',
+        streaming: false,
+        updatedAt: priorCompleted.updatedAt,
+        visibleOnMirror: this.showOnMirror,
+      });
+      return;
+    }
+    setCompanionDisplayState({
+      text: '',
+      status: incompleteStatus,
+      streaming: false,
+      updatedAt: null,
+      visibleOnMirror: this.showOnMirror,
+    });
+  }
+
   private async handleGenerateBriefing(): Promise<void> {
     if (this.isGenerating) return;
+    const runEpoch = this.sessionEpoch;
     this.errorMessage = '';
+    this.statusNotice = '';
     this.isGenerating = true;
     this.briefingAbort = new AbortController();
     const signal = this.briefingAbort.signal;
 
-    const previousText = this.briefingText;
+    const priorCompleted = this.briefingStatus === 'completed' && this.briefingText.trim()
+      ? {
+          text: this.briefingText,
+          updatedAt: getCompanionDisplayState().updatedAt,
+          mode: getCompanionDisplayState().mode,
+        }
+      : this.completedBriefingSnapshot;
+
+    this.briefingStatus = 'streaming';
     this.syncCompanionUi();
 
     const context = this.deps.getContextSnapshot();
@@ -693,51 +815,111 @@ export class CompanionDrawerController {
       userPrompt: this.promptText,
       signal,
       onDelta: (_delta, accumulated) => {
+        if (runEpoch !== this.sessionEpoch || signal.aborted) return;
         streamedAny = true;
         this.briefingText = accumulated;
+        this.briefingStatus = 'streaming';
         setCompanionDisplayState({
           text: accumulated,
           mode: this.mode,
+          status: 'streaming',
           streaming: true,
+          updatedAt: null,
           visibleOnMirror: this.showOnMirror,
         });
         this.syncCompanionUi();
       },
     });
 
+    if (runEpoch !== this.sessionEpoch) {
+      return;
+    }
+
     this.isGenerating = false;
     this.briefingAbort = null;
 
     if (result.status === 'connection-required') {
-      // Nimi Center opens with contextual guidance; preserve previous text with zero error noise.
-      this.briefingText = previousText;
-      setCompanionDisplayState({ streaming: false });
+      // Nimi Center opens with contextual guidance; preserve prior completed text with zero error noise.
+      this.briefingText = priorCompleted?.text ?? '';
+      this.briefingStatus = priorCompleted ? 'completed' : 'idle';
+      this.statusNotice = '';
+      if (priorCompleted) {
+        setCompanionDisplayState({
+          text: priorCompleted.text,
+          mode: priorCompleted.mode,
+          status: 'completed',
+          streaming: false,
+          updatedAt: priorCompleted.updatedAt,
+          visibleOnMirror: this.showOnMirror,
+        });
+      } else {
+        setCompanionDisplayState({ text: '', status: 'idle', streaming: false, updatedAt: null });
+      }
       this.syncCompanionUi();
       return;
     }
 
     if (result.status === 'canceled') {
-      this.briefingText = streamedAny ? (result.text || this.briefingText.trim()) : previousText;
-      setCompanionDisplayState({
-        text: this.briefingText,
-        streaming: false,
-      });
+      // Canceled briefings NEVER masquerade as complete briefings on the mirror glass or drawer.
+      this.restoreMirrorGlassAfterIncomplete(priorCompleted, 'canceled');
+      if (streamedAny && result.text) {
+        this.briefingText = result.text;
+        this.briefingStatus = 'canceled';
+        this.statusNotice = 'Briefing canceled before completion — partial text is not complete.';
+      } else if (priorCompleted) {
+        this.briefingText = priorCompleted.text;
+        this.briefingStatus = 'completed';
+        this.statusNotice = 'Briefing refresh canceled; previous briefing kept.';
+      } else {
+        this.briefingText = '';
+        this.briefingStatus = 'canceled';
+        this.statusNotice = 'Briefing canceled.';
+      }
+      this.syncCompanionUi();
+      return;
+    }
+
+    if (result.status === 'truncated') {
+      // Truncated responses NEVER masquerade as complete briefings.
+      this.restoreMirrorGlassAfterIncomplete(priorCompleted, 'truncated');
+      this.briefingText = result.text;
+      this.briefingStatus = 'truncated';
+      this.errorMessage = result.message;
+      this.statusNotice = 'Incomplete briefing (truncated) — refresh to generate a complete briefing.';
       this.syncCompanionUi();
       return;
     }
 
     if (result.status === 'error') {
+      this.restoreMirrorGlassAfterIncomplete(priorCompleted, 'error');
       this.errorMessage = result.message;
-      setCompanionDisplayState({ streaming: false });
+      if (priorCompleted) {
+        this.briefingText = priorCompleted.text;
+        this.briefingStatus = 'completed';
+      } else {
+        this.briefingText = '';
+        this.briefingStatus = 'error';
+      }
       this.syncCompanionUi();
       return;
     }
 
     const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    this.briefingText = result.text || previousText;
+    this.briefingText = result.text;
+    this.briefingStatus = 'completed';
+    this.statusNotice = '';
+    if (result.viewKey) {
+      this.briefingOwnerViewKey = result.viewKey;
+    }
+    this.completedBriefingSnapshot = {
+      text: result.text,
+      updatedAt: timestamp,
+      mode: this.mode,
+    };
     setCompanionDisplayState({
       text: this.briefingText,
       mode: this.mode,
+      status: 'completed',
       streaming: false,
       updatedAt: timestamp,
       visibleOnMirror: this.showOnMirror,
@@ -752,7 +934,8 @@ export class CompanionDrawerController {
   }
 
   private async handleSpeakBriefing(): Promise<void> {
-    if (this.isSynthesizingVoice || !this.briefingText.trim()) return;
+    if (this.isSynthesizingVoice || this.briefingStatus !== 'completed' || !this.briefingText.trim()) return;
+    const runEpoch = this.sessionEpoch;
     this.errorMessage = '';
     this.revokeAudioUrl();
     this.isSynthesizingVoice = true;
@@ -764,6 +947,10 @@ export class CompanionDrawerController {
       language: this.deps.getSettings().language,
       signal: this.voiceAbort.signal,
     });
+
+    if (runEpoch !== this.sessionEpoch) {
+      return;
+    }
 
     this.isSynthesizingVoice = false;
     this.voiceAbort = null;
@@ -796,6 +983,10 @@ export class CompanionDrawerController {
     } catch {
       // Browser autoplay policy may require manual interaction; keep audio ready.
     }
+  }
+
+  isRevocationLatched(): boolean {
+    return this.revocationLatched;
   }
 
   dispose(): void {

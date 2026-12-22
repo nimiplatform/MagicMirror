@@ -50,10 +50,12 @@
   "scripts": {
     "build": "node node_modules/vite/bin/vite.js build",
     "build:web": "node node_modules/vite/bin/vite.js build --mode web",
+    "build:web:release": "node scripts/build-web-release.mjs",
     "check": "nimi-app check",
     "config:check": "node js/check_config.js",
     "dev": "nimi-app dev --shell electron",
     "dev:renderer": "node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4428 --strictPort",
+    "dev:shell": "nimi-app dev",
     "dev:web": "node node_modules/vite/bin/vite.js --mode web --host 127.0.0.1 --port 4428 --strictPort",
     "install-mm": "npm install --no-audit --no-fund --no-update-notifier --only=prod --omit=dev",
     "install-mm:dev": "npm install --no-audit --no-fund --no-update-notifier && npx playwright install chromium",
@@ -82,7 +84,7 @@
     "test:ui": "vitest --ui",
     "test:unit": "vitest run tests/unit",
     "test:watch": "vitest",
-    "dev:shell": "nimi-app dev"
+    "typecheck": "tsc --noEmit"
   },
   "lint-staged": {
     "*": [
@@ -94,6 +96,8 @@
     "@fontsource/roboto": "^5.3.0",
     "@fontsource/roboto-condensed": "^5.3.0",
     "@fortawesome/fontawesome-free": "^7.3.1",
+    "@nimiplatform/app-shell": "^0.27.0",
+    "@nimiplatform/sdk": "^0.27.0",
     "animate.css": "^4.1.1",
     "croner": "^10.0.1",
     "eslint": "^10.11.0",
@@ -113,14 +117,14 @@
     "suncalc": "^2.0.2",
     "systeminformation": "^5.33.13",
     "undici": "^8.11.2",
-    "weathericons": "^2.1.0",
-    "@nimiplatform/sdk": "^0.26.0",
-    "@nimiplatform/app-shell": "^0.26.0"
+    "weathericons": "^2.1.0"
   },
   "devDependencies": {
     "@eslint/css": "^2.0.0",
     "@eslint/js": "^10.0.1",
     "@eslint/markdown": "^8.0.3",
+    "@nimiplatform/app-tools": "^0.18.0",
+    "@nimiplatform/nimi-coding": "^0.7.1",
     "@stylistic/eslint-plugin": "^5.10.0",
     "@types/node": "^24.19.2",
     "@vitest/coverage-v8": "^5.0.2",
@@ -141,13 +145,11 @@
     "prettier-plugin-jinja-template": "^2.2.0",
     "typescript": "^5.9.3",
     "vite": "^7.3.8",
-    "vitest": "^5.0.2",
-    "@nimiplatform/app-tools": "^0.17.0",
-    "@nimiplatform/nimi-coding": "^0.7.1"
+    "vitest": "^5.0.2"
   },
   "packageManager": "pnpm@10.34.9",
   "optionalDependencies": {
-    "electron": "^44.11.5"
+    "electron": "^44.13.3"
   },
   "engines": {
     "node": ">=22.22.2 <23 || >=24"

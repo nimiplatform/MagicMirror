@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { nimiAppVitePlugin } from '@nimiplatform/app-tools/vite';
@@ -68,16 +68,37 @@ function isAllowedMmAssetRelativePath(relPath: string): boolean {
   return MM_ASSET_DIRS.some((dir) => normalized === dir || normalized.startsWith(`${dir}/`));
 }
 
-function magicMirrorAssetsPlugin(rootDir: string): Plugin {
-  let outDir = path.resolve(rootDir, 'dist/renderer');
+function collectMmAssetRelPaths(rootDir: string): string[] {
+  const relPaths: string[] = [];
+  for (const relFile of MM_ASSET_FILES) {
+    const src = path.resolve(rootDir, relFile);
+    if (existsSync(src) && statSync(src).isFile()) {
+      relPaths.push(relFile);
+    }
+  }
+  const walkDir = (absDir: string, relDir: string) => {
+    for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+      const nextAbs = path.join(absDir, entry.name);
+      const nextRel = `${relDir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        walkDir(nextAbs, nextRel);
+      } else if (entry.isFile()) {
+        relPaths.push(nextRel);
+      }
+    }
+  };
+  for (const relDir of MM_ASSET_DIRS) {
+    const src = path.resolve(rootDir, relDir);
+    if (existsSync(src) && statSync(src).isDirectory()) {
+      walkDir(src, relDir);
+    }
+  }
+  return relPaths.sort();
+}
 
+function magicMirrorAssetsPlugin(rootDir: string): Plugin {
   return {
     name: 'magicmirror-runtime-assets',
-    configResolved(config) {
-      outDir = path.isAbsolute(config.build.outDir)
-        ? config.build.outDir
-        : path.resolve(config.root, config.build.outDir);
-    },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const rawUrl = (req.url || '').split('?')[0] || '';
@@ -103,24 +124,14 @@ function magicMirrorAssetsPlugin(rootDir: string): Plugin {
         res.end(readFileSync(fullPath));
       });
     },
-    closeBundle() {
-      const mmOutDir = path.join(outDir, 'mm');
-      mkdirSync(mmOutDir, { recursive: true });
-      for (const relFile of MM_ASSET_FILES) {
-        const src = path.resolve(rootDir, relFile);
-        const dest = path.resolve(mmOutDir, relFile);
-        if (existsSync(src)) {
-          mkdirSync(path.dirname(dest), { recursive: true });
-          cpSync(src, dest);
-        }
-      }
-      for (const relDir of MM_ASSET_DIRS) {
-        const src = path.resolve(rootDir, relDir);
-        const dest = path.resolve(mmOutDir, relDir);
-        if (existsSync(src)) {
-          mkdirSync(path.dirname(dest), { recursive: true });
-          cpSync(src, dest, { recursive: true });
-        }
+    generateBundle() {
+      for (const relPath of collectMmAssetRelPaths(rootDir)) {
+        const src = path.resolve(rootDir, relPath);
+        this.emitFile({
+          type: 'asset',
+          fileName: `mm/${relPath}`,
+          source: readFileSync(src),
+        });
       }
     },
   };
@@ -138,6 +149,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       nimiAppVitePlugin({
         root: repoRoot,
+        ...(isWebRelease ? { release: true } : {}),
         ...(isWebCarrier ? { env: { NIMI_APP_CARRIER: 'web' } } : {}),
       }),
       magicMirrorAssetsPlugin(repoRoot),
@@ -145,6 +157,7 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir,
       emptyOutDir: true,
+      minify: 'esbuild',
       sourcemap: false,
     },
     server: {

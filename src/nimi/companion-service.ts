@@ -1,9 +1,12 @@
 import {
   getNimiShell,
   isNimiConnectionRequiredResult,
+  isNimiSlotReady,
   requireNimiRuntime,
   type NimiAppScope,
+  type NimiAppSessionSnapshot,
   type NimiRequireRuntimeReason,
+  type NimiScopeChangeReason,
   type NimiShellElement,
 } from '@nimiplatform/app-shell';
 import type {
@@ -26,9 +29,21 @@ export interface StreamBriefingOptions {
   onDelta?: (delta: string, accumulated: string) => void;
 }
 
+export type StreamBriefingTruncationReason =
+  | 'length'
+  | 'content-filter'
+  | 'tool-calls'
+  | 'stream-ended';
+
 export type StreamBriefingResult =
-  | { readonly status: 'completed'; readonly text: string }
+  | { readonly status: 'completed'; readonly text: string; readonly viewKey?: string }
   | { readonly status: 'canceled'; readonly text: string }
+  | {
+      readonly status: 'truncated';
+      readonly text: string;
+      readonly finishReason: StreamBriefingTruncationReason;
+      readonly message: string;
+    }
   | { readonly status: 'connection-required'; readonly reason: NimiRequireRuntimeReason }
   | { readonly status: 'error'; readonly message: string };
 
@@ -46,14 +61,118 @@ export type SynthesizeVoiceResult =
 
 export interface ShellLifecycleHandlers {
   onTransientDisconnect?: () => void;
+  onNonRetainedDisconnect?: () => void;
   onRevoked?: () => void;
+  onSignedOut?: () => void;
+  onAccountChanged?: (nextViewKey: string | null, previousViewKey: string | null) => void;
+  onScopeConnected?: (viewKey: string | null) => void;
   onScopeAbort?: () => void;
+}
+
+/**
+ * Complete set of `@nimiplatform/app-shell@0.27.0` revocation/pause reason codes.
+ */
+export const NIMI_REVOCATION_REASON_CODES: ReadonlySet<string> = new Set([
+  'RUNTIME_CLIENT_SOURCE_PAUSED',
+  'RUNTIME_CLIENT_NOT_ADMITTED',
+  'SOURCE_NOT_ALLOWED',
+  'RUNTIME_CLIENT_CONTEXT_INVALID',
+  'PRIMARY_RUNTIME_BINDING_CHANGED',
+  'RUNTIME_CLIENT_SOURCE_CHANGED',
+]);
+
+/**
+ * Extracts the active runtime scope from a session snapshot, matching `<nimi-shell>.scope`.
+ */
+export function getSnapshotScope(
+  snapshot: NimiAppSessionSnapshot | null | undefined,
+): NimiAppScope | null {
+  if (!snapshot) return null;
+  return snapshot.runtime.status === 'connected'
+    ? snapshot.runtime.scope
+    : (snapshot.webView?.scope ?? null);
+}
+
+/**
+ * Checks revocation/pause indicators on a session snapshot (`pendingRevocation`
+ * and all 6 `@nimiplatform/app-shell@0.27.0` revocation reason codes).
+ * Always evaluated BEFORE treating `identity.status === 'signed-out'` as an
+ * explicit user sign-out.
+ */
+export function isNimiSnapshotRevoked(
+  snapshot: NimiAppSessionSnapshot | null | undefined,
+): boolean {
+  if (!snapshot) return false;
+  if (snapshot.pendingRevocation === true) return true;
+  const reasonCode = snapshot.issue?.reasonCode;
+  return typeof reasonCode === 'string' && NIMI_REVOCATION_REASON_CODES.has(reasonCode);
+}
+
+/**
+ * Unified stable viewKey resolver across Hosted Web (`webView.viewKey`: `web-*-*`)
+ * and Desktop (`webView: null`, falling back to `scope.viewKey`: `connection-*`).
+ * Never compares `scope.viewKey` (`connection-*`) against `webView.viewKey` (`web-*-*`)
+ * or `identity.viewKey` (`identity-*`), and stays consistent between `nimi:scope-change`
+ * and same-tick `nimi:state-change` on both carriers.
+ */
+export function resolveStableViewKey(options: {
+  readonly detailViewKey?: string | null;
+  readonly snapshot?: NimiAppSessionSnapshot | null;
+  readonly scope?: NimiAppScope | null;
+}): string | null {
+  return (
+    options.detailViewKey
+    ?? options.snapshot?.webView?.viewKey
+    ?? options.scope?.viewKey
+    ?? null
+  );
+}
+
+/**
+ * Distinguishes transient disconnects (where retained session/user state must be
+ * preserved) from explicit sign-out, revocation, or non-retained transitions
+ * (where private account-scoped AI state must clear).
+ */
+export function isTransientNimiScopeLoss(detail: {
+  readonly retained?: boolean;
+  readonly reason?: NimiScopeChangeReason;
+}): boolean {
+  if (detail.reason === 'signed-out' || detail.reason === 'revoked') {
+    return false;
+  }
+  if (detail.retained === true || detail.reason === 'transient-disconnect') {
+    return true;
+  }
+  if (
+    detail.retained === false
+    || detail.reason === 'manual-disconnect'
+    || detail.reason === 'session-changed'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Passive readiness check for a declared AI slot via the official 0.27 helper.
+ * Never opens Nimi Center or prompts sign-in.
+ */
+export function isCompanionSlotReady(
+  slotId: string = COMPANION_SLOT_ID,
+  shellOverride?: NimiShellElement | null,
+): boolean {
+  const shell = shellOverride ?? getNimiShell();
+  return isNimiSlotReady(shell?.getSlotState(slotId));
 }
 
 /**
  * Passive lifecycle listener on `<nimi-shell>`.
  * Never calls `requireNimiRuntime({ silent: false })` on startup, and NEVER wipes
- * mirror widgets or local settings on transient `nimi:scope-change({ scope: null })`.
+ * mirror widgets or local settings on transient disconnects (`retained: true`).
+ * Clears account-scoped AI state on explicit `signed-out` (including
+ * `nimi:state-change`-only transitions after `manual-disconnect` or `revoked`),
+ * revocation (`pendingRevocation` or any of the 6 revocation reason codes),
+ * non-retained disconnects (`retained: false`), or cross-account `viewKey` switches.
  */
 export function attachPassiveNimiShellLifecycle(
   handlers: ShellLifecycleHandlers,
@@ -65,6 +184,42 @@ export function attachPassiveNimiShellLifecycle(
   }
 
   let detachScopeSignal: (() => void) | null = null;
+  const initialSnapshot = shell.snapshot ?? null;
+  const initialScope = shell.scope ?? getSnapshotScope(initialSnapshot);
+  let lastViewKey: string | null = resolveStableViewKey({
+    snapshot: initialSnapshot,
+    scope: initialScope,
+  });
+  let lastIdentityStatus: NimiAppSessionSnapshot['identity']['status'] | null =
+    initialSnapshot?.identity?.status ?? null;
+  let revocationLatched = isNimiSnapshotRevoked(initialSnapshot);
+  let signedOutHandled = false;
+
+  const notifySignedOut = () => {
+    if (handlers.onSignedOut) {
+      handlers.onSignedOut();
+    } else {
+      handlers.onRevoked?.();
+    }
+  };
+
+  const notifyNonRetainedDisconnect = () => {
+    if (handlers.onNonRetainedDisconnect) {
+      handlers.onNonRetainedDisconnect();
+    } else {
+      handlers.onRevoked?.();
+    }
+  };
+
+  const triggerRevocation = (force = false) => {
+    const wasLatched = revocationLatched;
+    revocationLatched = true;
+    signedOutHandled = false;
+    lastViewKey = null;
+    if (force || !wasLatched) {
+      handlers.onRevoked?.();
+    }
+  };
 
   const bindScopeSignal = (scope: NimiAppScope | null) => {
     detachScopeSignal?.();
@@ -84,38 +239,180 @@ export function attachPassiveNimiShellLifecycle(
   };
 
   // Bind passively if a scope is already attached, without triggering any login prompt.
-  bindScopeSignal(shell.scope);
+  bindScopeSignal(initialScope);
+  if (revocationLatched) {
+    handlers.onRevoked?.();
+  } else if (initialScope) {
+    handlers.onScopeConnected?.(lastViewKey);
+  }
 
   const onScopeChange = (ev: Event) => {
-    const detail = (ev as CustomEvent<{ scope: NimiAppScope | null }>).detail;
+    const detail = (
+      ev as CustomEvent<{
+        scope?: NimiAppScope | null;
+        viewKey?: string | null;
+        retained?: boolean;
+        reason?: NimiScopeChangeReason;
+      }>
+    ).detail;
     const nextScope = detail?.scope ?? null;
+    const snapshot = shell.snapshot ?? null;
+    const nextViewKey = resolveStableViewKey({
+      detailViewKey: detail?.viewKey,
+      snapshot,
+      scope: nextScope,
+    });
+    const previousViewKey = lastViewKey;
     bindScopeSignal(nextScope);
+
     if (nextScope === null) {
-      // Transient disconnect: ONLY cancel in-flight AI operations; preserve mirror state.
-      handlers.onTransientDisconnect?.();
+      if (detail?.reason === 'revoked' || isNimiSnapshotRevoked(snapshot)) {
+        triggerRevocation();
+        return;
+      }
+      if (detail?.reason === 'signed-out') {
+        revocationLatched = false;
+        lastViewKey = null;
+        lastIdentityStatus = 'signed-out';
+        signedOutHandled = true;
+        notifySignedOut();
+        return;
+      }
+      if (isTransientNimiScopeLoss({ retained: detail?.retained, reason: detail?.reason })) {
+        if (nextViewKey !== null) {
+          lastViewKey = nextViewKey;
+        }
+        // Transient disconnect: ONLY cancel in-flight AI operations; preserve mirror state.
+        handlers.onTransientDisconnect?.();
+      } else {
+        // manual-disconnect or non-retained session-changed: clear runtime-scoped state,
+        // leaving signedOutHandled=false so a later nimi:state-change-only explicit
+        // signed-out still clears account state and any revocation latch.
+        lastViewKey = null;
+        signedOutHandled = false;
+        notifyNonRetainedDisconnect();
+      }
+      return;
+    }
+
+    signedOutHandled = false;
+    if (!isNimiSnapshotRevoked(snapshot)) {
+      revocationLatched = false;
+    }
+
+    const switchedAccount =
+      (previousViewKey !== null && nextViewKey !== null && previousViewKey !== nextViewKey)
+      || (detail?.reason === 'session-changed' && previousViewKey !== nextViewKey);
+
+    lastViewKey = nextViewKey;
+    if (switchedAccount) {
+      if (handlers.onAccountChanged) {
+        handlers.onAccountChanged(nextViewKey, previousViewKey);
+      } else {
+        handlers.onRevoked?.();
+      }
+    }
+    handlers.onScopeConnected?.(nextViewKey);
+  };
+
+  const onStateChange = (ev: Event) => {
+    const snapshot =
+      (ev as CustomEvent<{ snapshot?: NimiAppSessionSnapshot }>).detail?.snapshot
+      ?? shell.snapshot
+      ?? null;
+    if (!snapshot) return;
+
+    // 1. Check snapshot.pendingRevocation and all 6 revocation reason codes FIRST.
+    if (isNimiSnapshotRevoked(snapshot)) {
+      lastIdentityStatus = snapshot.identity.status;
+      triggerRevocation();
+      return;
+    }
+
+    // 2. Clear revocation latch & private state on explicit signed-out, including
+    //    nimi:state-change-only transitions after manual-disconnect or revoked.
+    if (snapshot.identity.status === 'signed-out') {
+      const isExplicitSignedOut =
+        snapshot.runtime.status === 'disconnected' && snapshot.runtime.reason === 'signed-out';
+      const shouldClear =
+        revocationLatched
+        || (!signedOutHandled && (
+          isExplicitSignedOut
+          || lastIdentityStatus === 'signed-in'
+          || lastViewKey !== null
+        ));
+      revocationLatched = false;
+      lastViewKey = null;
+      lastIdentityStatus = 'signed-out';
+      if (shouldClear) {
+        signedOutHandled = true;
+        notifySignedOut();
+      }
+      return;
+    }
+
+    // 3. Signed-in / checking / unavailable transitions:
+    signedOutHandled = false;
+    const previousIdentityStatus = lastIdentityStatus;
+    lastIdentityStatus = snapshot.identity.status;
+
+    if (
+      snapshot.identity.status === 'signed-in'
+      && (snapshot.runtime.status === 'connected' || previousIdentityStatus !== 'signed-in')
+    ) {
+      revocationLatched = false;
+    }
+
+    const snapshotScope = getSnapshotScope(snapshot);
+    const nextViewKey = resolveStableViewKey({
+      snapshot,
+      scope: snapshotScope,
+    });
+
+    if (snapshotScope !== null) {
+      const previousViewKey = lastViewKey;
+      lastViewKey = nextViewKey;
+      if (previousViewKey !== null && nextViewKey !== null && previousViewKey !== nextViewKey) {
+        if (handlers.onAccountChanged) {
+          handlers.onAccountChanged(nextViewKey, previousViewKey);
+        } else {
+          handlers.onRevoked?.();
+        }
+      }
+    } else if (snapshot.webView?.viewKey) {
+      lastViewKey = snapshot.webView.viewKey;
+    } else if (
+      snapshot.runtime.status === 'disconnected'
+      && snapshot.runtime.reason === 'manual-disconnect'
+    ) {
+      lastViewKey = null;
     }
   };
 
   const onDisconnected = (ev: Event) => {
     const detail = (ev as CustomEvent<{ manual?: boolean; retained?: boolean }>).detail;
     if (detail?.retained === false || detail?.manual === true) {
-      handlers.onRevoked?.();
+      lastViewKey = null;
+      signedOutHandled = false;
+      notifyNonRetainedDisconnect();
     } else {
       handlers.onTransientDisconnect?.();
     }
   };
 
   const onRevoked = () => {
-    handlers.onRevoked?.();
+    triggerRevocation(true);
   };
 
   shell.addEventListener('nimi:scope-change', onScopeChange);
+  shell.addEventListener('nimi:state-change', onStateChange);
   shell.addEventListener('nimi:disconnected', onDisconnected);
   shell.addEventListener('nimi:revoked', onRevoked);
 
   return () => {
     detachScopeSignal?.();
     shell.removeEventListener('nimi:scope-change', onScopeChange);
+    shell.removeEventListener('nimi:state-change', onStateChange);
     shell.removeEventListener('nimi:disconnected', onDisconnected);
     shell.removeEventListener('nimi:revoked', onRevoked);
   };
@@ -205,12 +502,14 @@ export async function streamMirrorBriefing(options: StreamBriefingOptions): Prom
   const messages = buildMirrorCompanionMessages(options.mode, options.context, options.userPrompt);
   let accumulated = '';
   let canceled = false;
+  let receivedCompleted = false;
+  let finishReason: 'stop' | 'length' | 'tool-calls' | 'content-filter' | null = null;
 
   const stream = await scope.client.ai.text.streamTurn({
     selection: { slotId: COMPANION_SLOT_ID },
     messages,
     temperature: options.mode === 'layout' ? 0.5 : 0.7,
-    maxTokens: 320,
+    maxTokens: options.mode === 'layout' ? 480 : 320,
   });
 
   const handleAbort = () => {
@@ -239,14 +538,52 @@ export async function streamMirrorBriefing(options: StreamBriefingOptions): Prom
         const detail = event.actionHint || event.reasonCode || 'Unable to generate mirror briefing.';
         return { status: 'error', message: detail };
       } else if (event.type === 'completed') {
+        receivedCompleted = true;
+        finishReason = event.finishReason ?? 'stop';
         break;
       }
     }
 
-    if (canceled) {
+    if (canceled || options.signal?.aborted || scope.signal.aborted) {
       return { status: 'canceled', text: accumulated.trim() };
     }
-    return { status: 'completed', text: accumulated.trim() };
+
+    if (!receivedCompleted) {
+      return {
+        status: 'truncated',
+        text: accumulated.trim(),
+        finishReason: 'stream-ended',
+        message: 'Mirror briefing stream ended before completion.',
+      };
+    }
+
+    if (finishReason && finishReason !== 'stop') {
+      const message = finishReason === 'length'
+        ? 'Mirror briefing was truncated at the response length limit.'
+        : finishReason === 'content-filter'
+          ? 'Mirror briefing was stopped by content filtering before completion.'
+          : `Mirror briefing stopped before finishing (${finishReason}).`;
+      return {
+        status: 'truncated',
+        text: accumulated.trim(),
+        finishReason,
+        message,
+      };
+    }
+
+    const finalText = accumulated.trim();
+    if (!finalText) {
+      return {
+        status: 'error',
+        message: 'Model returned an empty mirror briefing.',
+      };
+    }
+
+    const stableViewKey = resolveStableViewKey({
+      snapshot: getNimiShell()?.snapshot ?? null,
+      scope,
+    });
+    return { status: 'completed', text: finalText, viewKey: stableViewKey ?? undefined };
   } catch (error) {
     if (canceled || options.signal?.aborted || scope.signal.aborted || isAbortLikeError(error)) {
       return { status: 'canceled', text: accumulated.trim() };
@@ -314,7 +651,7 @@ export async function synthesizeMirrorBriefingVoice(
 
   const shell = getNimiShell();
   const voiceSlot = shell?.getSlotState(VOICE_SLOT_ID);
-  const voiceId = voiceSlot?.voiceId?.trim();
+  const voiceId = isNimiSlotReady(voiceSlot) ? voiceSlot?.voiceId?.trim() : undefined;
 
   const spec: Extract<NimiLocalAppScenarioJobSpec, { type: 'speech-synthesize' }> = {
     type: 'speech-synthesize',

@@ -341,6 +341,20 @@ body {
   gap: 10px;
 }
 
+.mm-nimi-status {
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  background: rgba(120, 53, 15, 0.24);
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.mm-nimi-status[hidden] {
+  display: none;
+}
+
 .mm-nimi-output {
   min-height: 76px;
   white-space: pre-wrap;

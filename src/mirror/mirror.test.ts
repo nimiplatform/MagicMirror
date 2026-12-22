@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildMagicMirrorConfig,
   createDefaultMirrorSettings,
@@ -6,7 +6,7 @@ import {
   loadMirrorSettings,
   saveMirrorSettings,
 } from './config';
-import { parseSimpleIcs } from './calendar-bridge';
+import { BrowserCalendarBridge, parseSimpleIcs } from './calendar-bridge';
 import { mapOpenMeteoWeatherType } from './weather-bridge';
 
 describe('MagicMirror² local config & browser bridges', () => {
@@ -79,5 +79,44 @@ describe('MagicMirror² local config & browser bridges', () => {
     expect(events[0].location).toBe('Main Studio');
     expect(events[1].title).toBe('All Day Retreat');
     expect(events[1].fullDayEvent).toBe(true);
+  });
+
+  it('delivers built-in demo schedule events and refreshes live without personal calendar login', async () => {
+    vi.useFakeTimers();
+    try {
+      const localEvents = [
+        { id: 'e-demo', title: 'Morning Standup', dateIso: '2099-01-15', fullDay: true, symbol: 'calendar-check' },
+      ];
+      const bridge = new BrowserCalendarBridge(
+        () => localEvents,
+        () => 'en',
+      );
+      const emissions: Array<{ notification: string; payload: { events: Array<{ title: string }> } }> = [];
+
+      bridge.handleSocketNotification(
+        'ADD_CALENDAR',
+        { id: 'cal-1', url: 'nimi://local-calendar', fetchInterval: 60_000, maximumEntries: 6 },
+        (notification, payload) => {
+          emissions.push({ notification, payload: payload as { events: Array<{ title: string }> } });
+        },
+      );
+
+      await Promise.resolve();
+      expect(emissions).toHaveLength(1);
+      expect(emissions[0].notification).toBe('CALENDAR_EVENTS');
+      expect(emissions[0].payload.events.length).toBeGreaterThan(0);
+
+      // Advance live refresh interval and verify demo schedule re-emits automatically
+      vi.advanceTimersByTime(60_000);
+      await Promise.resolve();
+      expect(emissions).toHaveLength(2);
+
+      bridge.dispose();
+      vi.advanceTimersByTime(120_000);
+      await Promise.resolve();
+      expect(emissions).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -185,6 +185,7 @@ export function parseSimpleIcs(icsText: string, now = new Date()): MagicMirrorCa
 
 export class BrowserCalendarBridge {
   private readonly controllers = new Set<AbortController>();
+  private readonly timers = new Map<string, ReturnType<typeof setInterval>>();
   private getLocalEvents: () => readonly MirrorLocalEvent[];
   private getLanguage: () => 'en' | 'zh-cn';
   private lastDeliveredEvents: MagicMirrorCalendarEvent[] = [];
@@ -197,6 +198,67 @@ export class BrowserCalendarBridge {
     this.getLanguage = getLanguage;
   }
 
+  private scheduleRefresh(key: string, fetchInterval: number | undefined, task: () => void): void {
+    const existing = this.timers.get(key);
+    if (existing) {
+      clearInterval(existing);
+    }
+    const intervalMs = Math.max(60_000, Number(fetchInterval ?? 60 * 60 * 1000));
+    const timer = setInterval(task, intervalMs);
+    this.timers.set(key, timer);
+  }
+
+  private deliverLocalCalendar(req: AddCalendarPayload, emit: CalendarEmitter): void {
+    const now = new Date();
+    const userEvents = localEventsToMagicMirror(this.getLocalEvents(), now);
+    const observances = buildBuiltinObservances(now, this.getLanguage());
+    const combined = [...userEvents, ...observances]
+      .sort((a, b) => Number(a.startDate) - Number(b.startDate))
+      .slice(0, req.maximumEntries ?? 10);
+
+    this.lastDeliveredEvents = combined;
+    const checksum = combined.map((ev) => `${ev.title}:${ev.startDate}`).join('|');
+    queueMicrotask(() => {
+      emit('CALENDAR_EVENTS', {
+        id: req.id,
+        url: req.url,
+        events: combined,
+        checksum,
+      });
+    });
+  }
+
+  private fetchRemoteCalendar(req: AddCalendarPayload, emit: CalendarEmitter): void {
+    const controller = new AbortController();
+    this.controllers.add(controller);
+    void (async () => {
+      try {
+        const res = await fetch(req.url, { signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        if (controller.signal.aborted) return;
+        const parsed = parseSimpleIcs(text);
+        const checksum = parsed.map((ev) => `${ev.title}:${ev.startDate}`).join('|');
+        emit('CALENDAR_EVENTS', {
+          id: req.id,
+          url: req.url,
+          events: parsed,
+          checksum,
+        });
+      } catch {
+        if (controller.signal.aborted) return;
+        emit('CALENDAR_EVENTS', {
+          id: req.id,
+          url: req.url,
+          events: [],
+          checksum: 'empty',
+        });
+      } finally {
+        this.controllers.delete(controller);
+      }
+    })();
+  }
+
   handleSocketNotification(notification: string, payload: unknown, emit: CalendarEmitter): void {
     if (notification !== 'ADD_CALENDAR' && notification !== 'FETCH_CALENDAR') {
       return;
@@ -204,56 +266,25 @@ export class BrowserCalendarBridge {
     const req = payload as AddCalendarPayload | null;
     if (!req?.id || !req.url) return;
 
-    if (req.url === 'nimi://local-calendar') {
-      const now = new Date();
-      const userEvents = localEventsToMagicMirror(this.getLocalEvents(), now);
-      const observances = buildBuiltinObservances(now, this.getLanguage());
-      const combined = [...userEvents, ...observances]
-        .sort((a, b) => Number(a.startDate) - Number(b.startDate))
-        .slice(0, req.maximumEntries ?? 10);
+    const timerKey = `${req.id}::${req.url}`;
 
-      this.lastDeliveredEvents = combined;
-      const checksum = combined.map((ev) => `${ev.title}:${ev.startDate}`).join('|');
-      queueMicrotask(() => {
-        emit('CALENDAR_EVENTS', {
-          id: req.id,
-          url: req.url,
-          events: combined,
-          checksum,
+    if (req.url === 'nimi://local-calendar') {
+      this.deliverLocalCalendar(req, emit);
+      if (notification === 'ADD_CALENDAR') {
+        this.scheduleRefresh(timerKey, req.fetchInterval, () => {
+          this.deliverLocalCalendar(req, emit);
         });
-      });
+      }
       return;
     }
 
     if (/^https?:\/\//i.test(req.url)) {
-      const controller = new AbortController();
-      this.controllers.add(controller);
-      void (async () => {
-        try {
-          const res = await fetch(req.url, { signal: controller.signal });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const text = await res.text();
-          if (controller.signal.aborted) return;
-          const parsed = parseSimpleIcs(text);
-          const checksum = parsed.map((ev) => `${ev.title}:${ev.startDate}`).join('|');
-          emit('CALENDAR_EVENTS', {
-            id: req.id,
-            url: req.url,
-            events: parsed,
-            checksum,
-          });
-        } catch {
-          if (controller.signal.aborted) return;
-          emit('CALENDAR_EVENTS', {
-            id: req.id,
-            url: req.url,
-            events: [],
-            checksum: 'empty',
-          });
-        } finally {
-          this.controllers.delete(controller);
-        }
-      })();
+      this.fetchRemoteCalendar(req, emit);
+      if (notification === 'ADD_CALENDAR') {
+        this.scheduleRefresh(timerKey, req.fetchInterval, () => {
+          this.fetchRemoteCalendar(req, emit);
+        });
+      }
     }
   }
 
@@ -262,6 +293,10 @@ export class BrowserCalendarBridge {
   }
 
   dispose(): void {
+    for (const timer of this.timers.values()) {
+      clearInterval(timer);
+    }
+    this.timers.clear();
     for (const c of this.controllers) {
       c.abort();
     }

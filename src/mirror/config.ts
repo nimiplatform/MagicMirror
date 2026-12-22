@@ -172,8 +172,20 @@ export interface MagicMirrorConfig {
   modules: MagicMirrorModuleEntry[];
 }
 
+export function resolveMmBasePrefix(): string {
+  const base = typeof import.meta !== 'undefined'
+    && typeof (import.meta as { env?: { BASE_URL?: unknown } }).env?.BASE_URL === 'string'
+    ? ((import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? './')
+    : './';
+  if (base === '/') return '/mm';
+  if (base === './' || base === '.') return 'mm';
+  const trimmed = base.endsWith('/') ? base.slice(0, -1) : base;
+  return `${trimmed}/mm`;
+}
+
 export function buildMagicMirrorConfig(settings: MirrorSettings): MagicMirrorConfig {
   const isZh = settings.language === 'zh-cn';
+  const mmPrefix = resolveMmBasePrefix();
   const modules: MagicMirrorModuleEntry[] = [
     { module: 'alert' },
   ];
@@ -305,14 +317,14 @@ export function buildMagicMirrorConfig(settings: MirrorSettings): MagicMirrorCon
   }
 
   return {
-    basePath: './',
+    basePath: mmPrefix.startsWith('/') ? '/' : './',
     language: settings.language,
     locale: isZh ? 'zh-CN' : 'en-US',
     logLevel: ['WARN', 'ERROR'],
     timeFormat: settings.timeFormat,
     units: settings.units,
-    defaultModulesDir: 'mm/defaultmodules',
-    foreignModulesDir: 'mm/modules',
+    defaultModulesDir: `${mmPrefix}/defaultmodules`,
+    foreignModulesDir: `${mmPrefix}/modules`,
     customCss: '',
     reloadAfterServerRestart: false,
     modules,
