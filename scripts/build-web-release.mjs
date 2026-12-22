@@ -1,4 +1,5 @@
-import {existsSync, mkdirSync, readFileSync, rmSync} from "node:fs";
+import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import nunjucks from "nunjucks";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
 import {packHostedWeb} from "@nimiplatform/app-tools/web/release";
@@ -109,6 +110,19 @@ for (const excludedPath of excludedPaths) {
 }
 
 verifyHostedWebOutput();
+
+// Hosted pages load compiled templates without invoking a JavaScript compiler in the browser.
+const index = path.join(outDir, "index.html");
+const templateRoot = `_releases/${readBundleVersion(path.join(outDir, "nimi-web-bundle.json"))}/mm`;
+const environment = new nunjucks.Environment(null, {trimBlocks: true, lstripBlocks: true});
+const templates = ["weather/current.njk", "weather/forecast.njk", "weather/hourly.njk", "helloworld/helloworld.njk"];
+const compiled = templates.map((file) => {
+	const source = readFileSync(path.join(outDir, templateRoot, "defaultmodules", file), "utf8");
+	return nunjucks.precompileString(source, {name: path.basename(file), env: environment});
+});
+writeFileSync(path.join(outDir, templateRoot, "templates.js"), compiled.join("\n"));
+const html = readFileSync(index, "utf8");
+writeFileSync(index, html.replace("<head>", `<head>\n    <script src="/${templateRoot}/templates.js"></script>`));
 
 if (archiveEnv) {
 	const archivePath = path.resolve(appRoot, archiveEnv);
