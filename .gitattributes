@@ -54,3 +54,4 @@ Dockerfile* text
 *.7z binary
 *.ttf binary
 *.pyc binary
+LICENSE -text
