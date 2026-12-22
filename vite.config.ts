@@ -96,7 +96,7 @@ function collectMmAssetRelPaths(rootDir: string): string[] {
   return relPaths.sort();
 }
 
-function magicMirrorAssetsPlugin(rootDir: string): Plugin {
+function magicMirrorAssetsPlugin(rootDir: string, assetDir: string): Plugin {
   return {
     name: 'magicmirror-runtime-assets',
     configureServer(server) {
@@ -129,7 +129,7 @@ function magicMirrorAssetsPlugin(rootDir: string): Plugin {
         const src = path.resolve(rootDir, relPath);
         this.emitFile({
           type: 'asset',
-          fileName: `mm/${relPath}`,
+          fileName: `${assetDir}/${relPath}`,
           source: readFileSync(src),
         });
       }
@@ -139,12 +139,16 @@ function magicMirrorAssetsPlugin(rootDir: string): Plugin {
 
 export default defineConfig(({ mode }) => {
   const isWebRelease = mode === 'web-release';
+  const assetDir = isWebRelease
+    ? `_releases/${process.env.NIMI_WEB_VERSION || JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).version}/mm`
+    : 'mm';
   const isWebCarrier = mode === 'web' || isWebRelease || process.env.NIMI_APP_CARRIER === 'web';
   const outDir = path.resolve(repoRoot, isWebCarrier ? 'dist-web' : 'dist/renderer');
 
   return {
     ...(isWebRelease ? {} : { base: './' }),
     root: path.resolve(repoRoot, 'src/renderer'),
+    define: isWebRelease ? { 'import.meta.env.NIMI_MM_BASE': JSON.stringify('/' + assetDir) } : {},
     cacheDir: path.resolve(repoRoot, 'node_modules/.vite'),
     plugins: [
       nimiAppVitePlugin({
@@ -152,7 +156,7 @@ export default defineConfig(({ mode }) => {
         ...(isWebRelease ? { release: true } : {}),
         ...(isWebCarrier ? { env: { NIMI_APP_CARRIER: 'web' } } : {}),
       }),
-      magicMirrorAssetsPlugin(repoRoot),
+      magicMirrorAssetsPlugin(repoRoot, assetDir),
     ],
     build: {
       outDir,

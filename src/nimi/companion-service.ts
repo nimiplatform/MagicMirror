@@ -70,18 +70,6 @@ export interface ShellLifecycleHandlers {
 }
 
 /**
- * Complete set of `@nimiplatform/app-shell@0.27.0` revocation/pause reason codes.
- */
-export const NIMI_REVOCATION_REASON_CODES: ReadonlySet<string> = new Set([
-  'RUNTIME_CLIENT_SOURCE_PAUSED',
-  'RUNTIME_CLIENT_NOT_ADMITTED',
-  'SOURCE_NOT_ALLOWED',
-  'RUNTIME_CLIENT_CONTEXT_INVALID',
-  'PRIMARY_RUNTIME_BINDING_CHANGED',
-  'RUNTIME_CLIENT_SOURCE_CHANGED',
-]);
-
-/**
  * Extracts the active runtime scope from a session snapshot, matching `<nimi-shell>.scope`.
  */
 export function getSnapshotScope(
@@ -90,28 +78,19 @@ export function getSnapshotScope(
   if (!snapshot) return null;
   return snapshot.runtime.status === 'connected'
     ? snapshot.runtime.scope
-    : (snapshot.webView?.scope ?? null);
+    : (snapshot.view?.scope ?? null);
 }
 
-/**
- * Checks revocation/pause indicators on a session snapshot (`pendingRevocation`
- * and all 6 `@nimiplatform/app-shell@0.27.0` revocation reason codes).
- * Always evaluated BEFORE treating `identity.status === 'signed-out'` as an
- * explicit user sign-out.
- */
 export function isNimiSnapshotRevoked(
   snapshot: NimiAppSessionSnapshot | null | undefined,
 ): boolean {
-  if (!snapshot) return false;
-  if (snapshot.pendingRevocation === true) return true;
-  const reasonCode = snapshot.issue?.reasonCode;
-  return typeof reasonCode === 'string' && NIMI_REVOCATION_REASON_CODES.has(reasonCode);
+  return snapshot?.revoked === true;
 }
 
 /**
- * Unified stable viewKey resolver across Hosted Web (`webView.viewKey`: `web-*-*`)
- * and Desktop (`webView: null`, falling back to `scope.viewKey`: `connection-*`).
- * Never compares `scope.viewKey` (`connection-*`) against `webView.viewKey` (`web-*-*`)
+ * Unified stable viewKey resolver across Hosted Web (`view.viewKey`: `web-*-*`)
+ * and Desktop (`view: null`, falling back to `scope.viewKey`: `connection-*`).
+ * Never compares `scope.viewKey` (`connection-*`) against `view.viewKey` (`web-*-*`)
  * or `identity.viewKey` (`identity-*`), and stays consistent between `nimi:scope-change`
  * and same-tick `nimi:state-change` on both carriers.
  */
@@ -122,7 +101,7 @@ export function resolveStableViewKey(options: {
 }): string | null {
   return (
     options.detailViewKey
-    ?? options.snapshot?.webView?.viewKey
+    ?? options.snapshot?.view?.viewKey
     ?? options.scope?.viewKey
     ?? null
   );
@@ -165,15 +144,6 @@ export function isCompanionSlotReady(
   return isNimiSlotReady(shell?.getSlotState(slotId));
 }
 
-/**
- * Passive lifecycle listener on `<nimi-shell>`.
- * Never calls `requireNimiRuntime({ silent: false })` on startup, and NEVER wipes
- * mirror widgets or local settings on transient disconnects (`retained: true`).
- * Clears account-scoped AI state on explicit `signed-out` (including
- * `nimi:state-change`-only transitions after `manual-disconnect` or `revoked`),
- * revocation (`pendingRevocation` or any of the 6 revocation reason codes),
- * non-retained disconnects (`retained: false`), or cross-account `viewKey` switches.
- */
 export function attachPassiveNimiShellLifecycle(
   handlers: ShellLifecycleHandlers,
   shellOverride?: NimiShellElement | null,
@@ -322,7 +292,7 @@ export function attachPassiveNimiShellLifecycle(
       ?? null;
     if (!snapshot) return;
 
-    // 1. Check snapshot.pendingRevocation and all 6 revocation reason codes FIRST.
+    // A revoked session takes precedence over connection and sign-out events.
     if (isNimiSnapshotRevoked(snapshot)) {
       lastIdentityStatus = snapshot.identity.status;
       triggerRevocation();
@@ -379,8 +349,8 @@ export function attachPassiveNimiShellLifecycle(
           handlers.onRevoked?.();
         }
       }
-    } else if (snapshot.webView?.viewKey) {
-      lastViewKey = snapshot.webView.viewKey;
+    } else if (snapshot.view?.viewKey) {
+      lastViewKey = snapshot.view.viewKey;
     } else if (
       snapshot.runtime.status === 'disconnected'
       && snapshot.runtime.reason === 'manual-disconnect'

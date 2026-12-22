@@ -37,7 +37,6 @@ import {
   isCompanionSlotReady,
   isNimiSnapshotRevoked,
   isTransientNimiScopeLoss,
-  NIMI_REVOCATION_REASON_CODES,
   resolveStableViewKey,
   streamMirrorBriefing,
   synthesizeMirrorBriefingVoice,
@@ -101,12 +100,14 @@ function makeSnapshot(
   overrides: Partial<NimiAppSessionSnapshot> = {},
 ): NimiAppSessionSnapshot {
   return {
+    webView: null,
+    pendingRevocation: false,
     identity: { status: 'signed-out' },
     runtime: { status: 'disconnected' },
     busy: 'none',
     issue: null,
-    pendingRevocation: false,
-    webView: null,
+    revoked: false,
+    view: null,
     ...overrides,
   };
 }
@@ -875,7 +876,7 @@ describe('MagicMirror² Nimi Companion adapter', () => {
     expect(mockRequireNimiRuntime).not.toHaveBeenCalled();
   });
 
-  it('resolves unified stable viewKey across Hosted Web (web-1-1, connection-1 -> connection-2) and Desktop (webView: null) without comparing identity-1', async () => {
+  it('resolves unified stable viewKey across Hosted Web (web-1-1, connection-1 -> connection-2) and Desktop (scope-backed view) without comparing identity-1', async () => {
     const idAbort = new AbortController();
     const conn1Abort = new AbortController();
     const conn2Abort = new AbortController();
@@ -908,19 +909,25 @@ describe('MagicMirror² Nimi Companion adapter', () => {
 
     // Direct helper verification across distinct 0.27.0 key namespaces
     const webConnectedSnap = makeSnapshot({
+      webView: null,
+      pendingRevocation: false,
+      revoked: false,
       identity: { status: 'signed-in', user: { displayName: 'Alice', accountId: 'u1' }, viewKey: 'identity-1', signal: idAbort.signal },
       runtime: { status: 'connected', scope: scopeConn1 },
-      webView: { viewKey: 'web-1-1', scope: scopeConn1 },
+      view: { viewKey: 'web-1-1', scope: scopeConn1 },
     });
     expect(resolveStableViewKey({ snapshot: webConnectedSnap, scope: scopeConn1 })).toBe('web-1-1');
     expect(resolveStableViewKey({ detailViewKey: 'web-1-1', snapshot: webConnectedSnap, scope: scopeConn2 })).toBe('web-1-1');
 
     const desktopConnectedSnap = makeSnapshot({
+      webView: null,
+      pendingRevocation: false,
+      revoked: false,
       identity: { status: 'signed-in', user: { displayName: 'Alice', accountId: 'u1' }, viewKey: 'identity-1', signal: idAbort.signal },
       runtime: { status: 'connected', scope: scopeConn1 },
-      webView: null,
+      view: { viewKey: scopeConn1.viewKey, scope: scopeConn1 },
     });
-    // Desktop (webView === null): never uses identity-1; both scope-change and state-change yield connection-1
+    // Desktop (scope-backed view): never uses identity-1; both scope-change and state-change yield connection-1
     expect(resolveStableViewKey({ detailViewKey: 'connection-1', snapshot: desktopConnectedSnap, scope: scopeConn1 })).toBe('connection-1');
     expect(resolveStableViewKey({ snapshot: desktopConnectedSnap, scope: scopeConn1 })).toBe('connection-1');
 
@@ -950,9 +957,12 @@ describe('MagicMirror² Nimi Companion adapter', () => {
 
     // Transient disconnect on web-1-1 (scope: null, retained: true)
     const webRecoveringSnap = makeSnapshot({
+      webView: null,
+      pendingRevocation: false,
+      revoked: false,
       identity: { status: 'signed-in', user: { displayName: 'Alice', accountId: 'u1' }, viewKey: 'identity-1', signal: idAbort.signal },
       runtime: { status: 'recovering' },
-      webView: { viewKey: 'web-1-1', scope: null },
+      view: { viewKey: 'web-1-1', scope: null },
     });
     fakeShell._scope = null;
     fakeShell._snapshot = webRecoveringSnap;
@@ -965,9 +975,12 @@ describe('MagicMirror² Nimi Companion adapter', () => {
 
     // Reconnect on same web-1-1 with a new runtime connection scope (connection-1 -> connection-2)
     const webReconnectedSnap = makeSnapshot({
+      webView: null,
+      pendingRevocation: false,
+      revoked: false,
       identity: { status: 'signed-in', user: { displayName: 'Alice', accountId: 'u1' }, viewKey: 'identity-1', signal: idAbort.signal },
       runtime: { status: 'connected', scope: scopeConn2 },
-      webView: { viewKey: 'web-1-1', scope: scopeConn2 },
+      view: { viewKey: 'web-1-1', scope: scopeConn2 },
     });
     fakeShell._scope = scopeConn2;
     fakeShell._snapshot = webReconnectedSnap;
@@ -986,9 +999,12 @@ describe('MagicMirror² Nimi Companion adapter', () => {
 
     // Cross-account switch to web-2-1 MUST clear private briefing
     const webOtherAccountSnap = makeSnapshot({
+      webView: null,
+      pendingRevocation: false,
+      revoked: false,
       identity: { status: 'signed-in', user: { displayName: 'Bob', accountId: 'u2' }, viewKey: 'identity-2', signal: idAbort.signal },
       runtime: { status: 'connected', scope: scopeConn3 },
-      webView: { viewKey: 'web-2-1', scope: scopeConn3 },
+      view: { viewKey: 'web-2-1', scope: scopeConn3 },
     });
     fakeShell._scope = scopeConn3;
     fakeShell._snapshot = webOtherAccountSnap;
@@ -1007,7 +1023,7 @@ describe('MagicMirror² Nimi Companion adapter', () => {
     controller.dispose();
   });
 
-  it('keeps Desktop (webView: null) consistent across nimi:scope-change and same-tick nimi:state-change', async () => {
+  it('keeps Desktop (scope-backed view) consistent across nimi:scope-change and same-tick nimi:state-change', async () => {
     const idAbort = new AbortController();
     const connAbort = new AbortController();
     const completedStream = {
@@ -1025,9 +1041,12 @@ describe('MagicMirror² Nimi Companion adapter', () => {
     } as unknown as NimiAppScope;
 
     const desktopSnap = makeSnapshot({
+      webView: null,
+      pendingRevocation: false,
+      revoked: false,
       identity: { status: 'signed-in', user: { displayName: 'Desktop User', accountId: 'u1' }, viewKey: 'identity-1', signal: idAbort.signal },
       runtime: { status: 'connected', scope: desktopScope },
-      webView: null,
+      view: { viewKey: desktopScope.viewKey, scope: desktopScope },
     });
 
     const onAccountChanged = vi.fn();
@@ -1041,7 +1060,7 @@ describe('MagicMirror² Nimi Companion adapter', () => {
       onApplySettings: async () => {},
     });
 
-    // Desktop connect: nimi:scope-change followed synchronously on same tick by nimi:state-change (webView: null, identity-1)
+    // Desktop connect: nimi:scope-change followed synchronously on same tick by nimi:state-change (view: null, identity-1)
     fakeShell._scope = desktopScope;
     fakeShell._snapshot = desktopSnap;
     fakeShell.dispatchEvent(new CustomEvent('nimi:scope-change', {
@@ -1075,7 +1094,7 @@ describe('MagicMirror² Nimi Companion adapter', () => {
     controller.dispose();
   });
 
-  it('checks pendingRevocation & all 6 revocation reason codes FIRST and clears revocation latch & private state on nimi:state-change-only explicit signed-out', async () => {
+  it('checks Shell revocation FIRST and clears revocation latch & private state on nimi:state-change-only explicit signed-out', async () => {
     const expectedReasonCodes = [
       'RUNTIME_CLIENT_SOURCE_PAUSED',
       'RUNTIME_CLIENT_NOT_ADMITTED',
@@ -1084,14 +1103,13 @@ describe('MagicMirror² Nimi Companion adapter', () => {
       'PRIMARY_RUNTIME_BINDING_CHANGED',
       'RUNTIME_CLIENT_SOURCE_CHANGED',
     ];
-    expect(NIMI_REVOCATION_REASON_CODES.size).toBe(6);
     for (const code of expectedReasonCodes) {
-      expect(NIMI_REVOCATION_REASON_CODES.has(code)).toBe(true);
       expect(isNimiSnapshotRevoked(makeSnapshot({
+        revoked: true,
         issue: { area: 'runtime', message: 'Revoked', reasonCode: code },
       }))).toBe(true);
     }
-    expect(isNimiSnapshotRevoked(makeSnapshot({ pendingRevocation: true }))).toBe(true);
+    expect(isNimiSnapshotRevoked(makeSnapshot({ revoked: true }))).toBe(true);
     expect(isNimiSnapshotRevoked(makeSnapshot())).toBe(false);
 
     const idAbort = new AbortController();
@@ -1132,9 +1150,12 @@ describe('MagicMirror² Nimi Companion adapter', () => {
     });
 
     const connectedSnap = makeSnapshot({
+      webView: null,
+      pendingRevocation: false,
+      revoked: false,
       identity: { status: 'signed-in', user: { displayName: 'Alice', accountId: 'u1' }, viewKey: 'identity-1', signal: idAbort.signal },
       runtime: { status: 'connected', scope },
-      webView: { viewKey: 'web-1-1', scope },
+      view: { viewKey: 'web-1-1', scope },
     });
     fakeShell._scope = scope;
     fakeShell._snapshot = connectedSnap;
@@ -1145,9 +1166,12 @@ describe('MagicMirror² Nimi Companion adapter', () => {
 
     // Manual disconnect leaves scope=null, identity still signed-in, revocation latch false
     const manualDisconnectSnap = makeSnapshot({
+      webView: null,
+      pendingRevocation: false,
+      revoked: false,
       identity: { status: 'signed-in', user: { displayName: 'Alice', accountId: 'u1' }, viewKey: 'identity-1', signal: idAbort.signal },
       runtime: { status: 'disconnected', reason: 'manual-disconnect' },
-      webView: null,
+      view: null,
     });
     fakeShell._scope = null;
     fakeShell._snapshot = manualDisconnectSnap;
@@ -1161,10 +1185,12 @@ describe('MagicMirror² Nimi Companion adapter', () => {
 
     // Explicit signed-out arrives ONLY via nimi:state-change (scope stays null -> null, so no nimi:scope-change!)
     const explicitSignedOutSnap = makeSnapshot({
-      identity: { status: 'signed-out' },
-      runtime: { status: 'disconnected', reason: 'signed-out' },
       webView: null,
       pendingRevocation: false,
+      identity: { status: 'signed-out' },
+      runtime: { status: 'disconnected', reason: 'signed-out' },
+      view: null,
+      revoked: false,
       issue: null,
     });
     fakeShell._snapshot = explicitSignedOutSnap;
@@ -1172,7 +1198,7 @@ describe('MagicMirror² Nimi Companion adapter', () => {
     expect(onSignedOut).toHaveBeenCalledTimes(1);
     expect(controller.isRevocationLatched()).toBe(false);
 
-    // Part B: Reconnect, generate briefing, trigger revocation (pendingRevocation: true + signed-out), then explicit signed-out
+    // Part B: Reconnect, generate briefing, trigger revocation (revoked: true + signed-out), then explicit signed-out
     fakeShell._scope = scope;
     fakeShell._snapshot = connectedSnap;
     fakeShell.dispatchEvent(new CustomEvent('nimi:scope-change', {
@@ -1186,13 +1212,15 @@ describe('MagicMirror² Nimi Companion adapter', () => {
       expect(getCompanionDisplayState().text).toBe('Sensitive mirror note.');
     });
 
-    // pendingRevocation: true with identity.status='signed-out' MUST be treated as revoked FIRST (latch stays true, onSignedOut NOT called)
+    // revoked: true with identity.status='signed-out' MUST be treated as revoked FIRST (latch stays true, onSignedOut NOT called)
     const pendingRevocationSnap = makeSnapshot({
+      webView: null,
+      pendingRevocation: false,
       identity: { status: 'signed-out' },
       runtime: { status: 'disconnected', reason: 'signed-out' },
       busy: 'sign-out',
-      pendingRevocation: true,
-      webView: null,
+      revoked: true,
+      view: null,
     });
     fakeShell._scope = null;
     fakeShell._snapshot = pendingRevocationSnap;
@@ -1204,7 +1232,7 @@ describe('MagicMirror² Nimi Companion adapter', () => {
     expect(getCompanionDisplayState().text).toBe('');
     expect(getCompanionDisplayState().status).toBe('idle');
 
-    // Now server confirms sign-out -> pendingRevocation clears to false via nimi:state-change ONLY
+    // Now server confirms sign-out -> revoked clears to false via nimi:state-change ONLY
     fakeShell._snapshot = explicitSignedOutSnap;
     fakeShell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: explicitSignedOutSnap } }));
 
@@ -1214,10 +1242,13 @@ describe('MagicMirror² Nimi Companion adapter', () => {
 
     // Verify revocation latch truly cleared: a later revocation reason code re-triggers onRevoked
     const pausedSnap = makeSnapshot({
+      revoked: true,
+      webView: null,
+      pendingRevocation: false,
       identity: { status: 'signed-in', user: { displayName: 'Alice', accountId: 'u1' }, viewKey: 'identity-2', signal: idAbort.signal },
       runtime: { status: 'unavailable' },
       issue: { area: 'runtime', message: 'Source paused', reasonCode: 'RUNTIME_CLIENT_SOURCE_PAUSED' },
-      webView: null,
+      view: null,
     });
     fakeShell._snapshot = pausedSnap;
     fakeShell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: pausedSnap } }));

@@ -24,14 +24,14 @@ const appRoot = path.resolve(
 	getRequiredAssets = (version) => [
 		`_releases/${version}/assets`,
 		`_releases/${version}/app-icon.png`,
-		"mm/defaultmodules/clock/clock.js",
-		"mm/defaultmodules/calendar/calendar.js",
-		"mm/defaultmodules/weather/weather.js",
-		"mm/defaultmodules/weather/current.njk",
-		"mm/defaultmodules/weather/forecast.njk",
-		"mm/defaultmodules/compliments/compliments.js",
-		"mm/translations/en.json",
-		"mm/translations/zh-cn.json"
+		`_releases/${version}/mm/defaultmodules/clock/clock.js`,
+		`_releases/${version}/mm/defaultmodules/calendar/calendar.js`,
+		`_releases/${version}/mm/defaultmodules/weather/weather.js`,
+		`_releases/${version}/mm/defaultmodules/weather/current.njk`,
+		`_releases/${version}/mm/defaultmodules/weather/forecast.njk`,
+		`_releases/${version}/mm/defaultmodules/compliments/compliments.js`,
+		`_releases/${version}/mm/translations/en.json`,
+		`_releases/${version}/mm/translations/zh-cn.json`
 	],
 	outDir = path.join(appRoot, "dist-web"),
 	readBundleVersion = (manifestPath) => {

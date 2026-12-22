@@ -173,6 +173,8 @@ export interface MagicMirrorConfig {
 }
 
 export function resolveMmBasePrefix(): string {
+  const hosted = (import.meta as { env?: { NIMI_MM_BASE?: string } }).env?.NIMI_MM_BASE;
+  if (hosted) return hosted;
   const base = typeof import.meta !== 'undefined'
     && typeof (import.meta as { env?: { BASE_URL?: unknown } }).env?.BASE_URL === 'string'
     ? ((import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? './')
